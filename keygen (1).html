@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quecker Key Admin</title>
+<style>
+  :root { --bg:#161512; --card:#1f1d1a; --line:#3a3834; --fg:#e8e6e3; --dim:#9a9690; --ok:#81b64c; --bad:#ffb4ae; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui,sans-serif; }
+  h1 { font-size:20px; margin:4px 0 14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:14px; }
+  label { display:block; font-size:12px; color:var(--dim); margin:10px 0 4px; text-transform:uppercase; letter-spacing:.05em; }
+  input, select { width:100%; padding:11px 12px; border-radius:8px; border:1px solid var(--line); background:#161512; color:var(--fg); font:inherit; }
+  button { padding:11px 14px; border-radius:8px; border:0; background:var(--ok); color:#fff; font:inherit; font-weight:700; }
+  button.sec { background:#2c2a27; color:var(--fg); border:1px solid var(--line); }
+  button.bad { background:#5a2f2c; color:var(--bad); }
+  button.full { width:100%; margin-top:14px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .key { font:700 20px ui-monospace,monospace; letter-spacing:.04em; word-break:break-all; }
+  .msg { margin-top:10px; font-size:13px; color:var(--dim); }
+  .msg.err { color:var(--bad); }
+  .item { border-top:1px solid var(--line); padding:12px 0; }
+  .item:first-child { border-top:0; }
+  .meta { font-size:13px; color:var(--dim); margin-top:2px; }
+  .tag { display:inline-block; font-size:12px; font-weight:700; padding:2px 8px; border-radius:99px; background:#2c2a27; margin-left:6px; }
+  .tag.on { color:var(--ok); } .tag.off { color:var(--bad); }
+  .hide { display:none; }
+</style>
+</head>
+<body>
+<h1>Quecker Key Admin</h1>
+
+<div class="card">
+  <label>Password admin</label>
+  <input id="pass" type="password" autocomplete="off" placeholder="password yang kamu isi di supabase.sql">
+  <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-size:13px">
+    <input id="remember" type="checkbox" style="width:auto"> Ingat password di browser ini
+  </label>
+</div>
+
+<div class="card">
+  <label>Durasi</label>
+  <select id="dur">
+    <option value="24">1 hari</option>
+    <option value="48">2 hari</option>
+    <option value="168">1 minggu</option>
+    <option value="720">1 bulan (30 hari)</option>
+    <option value="custom">Lainnya (isi jam)</option>
+  </select>
+  <div id="customBox" class="hide">
+    <label>Jumlah jam</label>
+    <input id="customH" type="number" min="1" placeholder="contoh: 6">
+  </div>
+  <label>Catatan (opsional)</label>
+  <input id="note" type="text" maxlength="60" placeholder="nama pemakai">
+  <button class="full" id="make">Buat key</button>
+  <div id="result" class="hide" style="margin-top:14px">
+    <div class="key" id="newKey"></div>
+    <div class="row"><button class="sec" id="copy">Salin key</button></div>
+  </div>
+  <div id="msg1" class="msg"></div>
+</div>
+
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <b>Daftar key</b>
+    <button class="sec" id="reload">Muat ulang</button>
+  </div>
+  <div id="msg2" class="msg"></div>
+  <div id="list"></div>
+</div>
+
+<script>
+  // Isi dengan Project URL dan Publishable key (sb_publishable_...) dari dashboard Supabase
+  var SB_URL = "https://hdvdaafmzbudmkldzvtp.supabase.co";
+  var SB_KEY = "sb_publishable_hsYbKabYqb9EeVrNhxrgtw_61bcqS8d";
+
+  function $(id) { return document.getElementById(id); }
+  var pass = $("pass");
+  try { var sv = localStorage.getItem("qk_pass"); if (sv) { pass.value = sv; $("remember").checked = true; } } catch (e) {}
+
+  function savePass() {
+    try {
+      if ($("remember").checked) localStorage.setItem("qk_pass", pass.value);
+      else localStorage.removeItem("qk_pass");
+    } catch (e) {}
+  }
+
+  function hdr() {
+    var h = { "apikey": SB_KEY, "Content-Type": "application/json" };
+    if (SB_KEY.indexOf("eyJ") === 0) h["Authorization"] = "Bearer " + SB_KEY;   // kunci lama (JWT) saja
+    return h;
+  }
+
+  function rpc(name, args) {
+    savePass();
+    args.p_pass = pass.value;
+    return fetch(SB_URL + "/rest/v1/rpc/" + name, {
+      method: "POST",
+      headers: hdr(),
+      body: JSON.stringify(args)
+    }).then(function (r) { return r.json(); });
+  }
+
+  function fail(el, j) {
+    el.className = "msg err";
+    if (j && j.err === "auth") el.textContent = "Password admin salah.";
+    else if (j && j.err === "hours") el.textContent = "Jumlah jam tidak valid.";
+    else el.textContent = "Gagal: " + (j && (j.message || j.err) ? (j.message || j.err) : "tidak ada respons");
+  }
+
+  $("dur").onchange = function () { $("customBox").className = this.value === "custom" ? "" : "hide"; };
+
+  $("make").onclick = function () {
+    var m = $("msg1"); m.className = "msg"; m.textContent = "Membuat...";
+    var h = $("dur").value === "custom" ? parseInt($("customH").value, 10) : parseInt($("dur").value, 10);
+    if (!h || h < 1) { fail(m, { err: "hours" }); return; }
+    rpc("create_key", { p_hours: h, p_note: $("note").value }).then(function (j) {
+      if (j && j.ok) {
+        m.textContent = "Key dibuat. Durasi mulai dihitung saat user pertama kali memasukkan key.";
+        $("newKey").textContent = j.key; $("result").className = "";
+        load();
+      } else { $("result").className = "hide"; fail(m, j); }
+    }).catch(function (e) { fail(m, { message: String(e) }); });
+  };
+
+  $("copy").onclick = function () {
+    var t = $("newKey").textContent;
+    try { navigator.clipboard.writeText(t); this.textContent = "Tersalin"; }
+    catch (e) { var r = document.createRange(); r.selectNode($("newKey")); getSelection().removeAllRanges(); getSelection().addRange(r); this.textContent = "Blok teks, salin manual"; }
+    var b = this; setTimeout(function () { b.textContent = "Salin key"; }, 1600);
+  };
+
+  function fmtLeft(ms) {
+    var m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+    if (d > 0) return d + " hari " + h + " jam";
+    if (h > 0) return h + " jam " + (m % 60) + " menit";
+    return m + " menit";
+  }
+
+  function dur(h) {
+    if (h % 24 === 0) { var d = h / 24; return d === 7 ? "1 minggu" : d === 30 ? "1 bulan" : d + " hari"; }
+    return h + " jam";
+  }
+
+  function render(items) {
+    var box = $("list"); box.innerHTML = "";
+    if (!items.length) { box.innerHTML = '<div class="meta" style="padding-top:10px">Belum ada key.</div>'; return; }
+    var now = Date.now();
+    items.forEach(function (it) {
+      var st, cls = "off";
+      if (it.revoked) st = "Dicabut";
+      else if (!it.expires_ms) st = "Belum dipakai";
+      else if (it.expires_ms <= now) st = "Habis";
+      else { st = "Aktif, sisa " + fmtLeft(it.expires_ms - now); cls = "on"; }
+      var d = document.createElement("div"); d.className = "item";
+      var k = document.createElement("div"); k.className = "key"; k.style.fontSize = "16px"; k.textContent = it.key;
+      var t = document.createElement("span"); t.className = "tag " + cls; t.textContent = st; k.appendChild(t);
+      var mt = document.createElement("div"); mt.className = "meta";
+      mt.textContent = dur(it.hours) + (it.note ? " | " + it.note : "") + (it.device ? " | terikat ke 1 HP" : "");
+      var row = document.createElement("div"); row.className = "row";
+      function btn(label, cls2, fn) { var b = document.createElement("button"); b.className = cls2; b.textContent = label; b.onclick = fn; row.appendChild(b); }
+      btn("Salin", "sec", function () { try { navigator.clipboard.writeText(it.key); } catch (e) {} });
+      btn(it.revoked ? "Aktifkan" : "Cabut", it.revoked ? "sec" : "bad", function () {
+        rpc("revoke_key", { p_key: it.key, p_revoked: !it.revoked }).then(load);
+      });
+      if (it.device) btn("Lepas HP", "sec", function () {
+        if (confirm("Lepas ikatan HP untuk key ini? User bisa memakainya di HP lain.")) rpc("reset_device", { p_key: it.key }).then(load);
+      });
+      btn("Hapus", "bad", function () {
+        if (confirm("Hapus key ini permanen?")) rpc("delete_key", { p_key: it.key }).then(load);
+      });
+      d.appendChild(k); d.appendChild(mt); d.appendChild(row); box.appendChild(d);
+    });
+  }
+
+  function load() {
+    var m = $("msg2"); m.className = "msg"; m.textContent = "Memuat...";
+    rpc("list_keys", {}).then(function (j) {
+      if (j && j.ok) { m.textContent = ""; render(j.items || []); }
+      else { $("list").innerHTML = ""; fail(m, j); }
+    }).catch(function (e) { fail(m, { message: String(e) }); });
+  }
+  $("reload").onclick = load;
+  if (pass.value) load();
+</script>
+</body>
+</html>
